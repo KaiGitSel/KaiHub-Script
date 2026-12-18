@@ -85,7 +85,7 @@ local Library = {
 		-- Library:SetAccentColor turetme kurallari
 		Derive = {
 			MinValue = 0.6, MinLuminance = 0.25, MinContrast = 4.5, DarkText = Color3.fromRGB(6, 6, 8),
-			DimMix = 0.4, SelectMix = 0.12, HoverMix = 0.07, SealMix = 0.45,
+			DimMix = 0.4, SelectMix = 0.12, HoverMix = 0.07, SealMix = 0.45, Accent2Shift = 0.12,
 		},
 		-- renk secici
 		PickerWidth = 230, PickerPad = 10, PickerSVHeight = 120, PickerHueHeight = 22, SwatchW = 40, SwatchH = 22,
@@ -430,6 +430,7 @@ function Library:SetFont(name)
 				local k = d:GetAttribute("KFont")
 				if k == "bold" then d.FontFace = th.FontFaceBold
 				elseif k == "black" then d.FontFace = th.FontFaceBlack
+				elseif k == "regular" then pcall(function() d.FontFace = Font.new(th.FontFace.Family, Enum.FontWeight.Regular) end)
 				elseif k ~= "mono" then d.FontFace = th.FontFace end
 			end
 		end
@@ -578,10 +579,23 @@ function Library:SetAccentColor(color)
 	end
 	local text = d.DarkText
 	if contrast(acc, text) < d.MinContrast and contrast(acc, white) > contrast(acc, text) then text = white end
+	-- Accent2: ton +-Accent2Shift, hata renginden (Error) uzak olan yon (pembe -> mor, kirmiziya kaymaz); rozet zemininde
+	-- (Select) MinContrast'a kadar beyaza karisir
+	local select = c.Bg:Lerp(acc, d.SelectMix)
+	local eh = (c.Error or Color3.new(1, 0, 0)):ToHSV()
+	local function away(x) local dh = math.abs(x - eh) % 1 return math.min(dh, 1 - dh) end
+	local up, down = (h + d.Accent2Shift) % 1, (h - d.Accent2Shift) % 1
+	local base2 = Color3.fromHSV(away(down) > away(up) and down or up, s, v)
+	local acc2 = base2
+	t = 0
+	while contrast(acc2, select) < d.MinContrast and t < 1 do
+		t += 0.05
+		acc2 = base2:Lerp(white, t)
+	end
 	self:_applyAccent({
 		Accent = acc, AccentText = text, AccentDim = acc:Lerp(black, d.DimMix),
-		Select = c.Bg:Lerp(acc, d.SelectMix), Hover = c.Bg:Lerp(acc, d.HoverMix), Seal = acc:Lerp(white, d.SealMix),
-		Glow = acc:Lerp(white, d.SealMix), Accent2 = Color3.fromHSV((h + 0.12) % 1, s, v),
+		Select = select, Hover = c.Bg:Lerp(acc, d.HoverMix), Seal = acc:Lerp(white, d.SealMix),
+		Glow = acc:Lerp(white, d.SealMix), Accent2 = acc2,
 	}, "Custom")
 	return acc
 end
@@ -1996,13 +2010,14 @@ function LabelM:AddKeyPicker(idx, info)
 	return makeKeyPicker(self._row, idx, info, 0)
 end
 
-function GroupM:AddLabel(text, wrap) -- uzun metin her zaman sarilir (wrap parametresi uyumluluk icin)
+function GroupM:AddLabel(text, wrap, opts) -- uzun metin her zaman sarilir (wrap parametresi uyumluluk icin); opts.RichText (<b> vb.)
 	local th = T()
 	local rowH = dim("RowHeight")
 	local row = self:_row(rowH, { AutomaticSize = Enum.AutomaticSize.Y })
 	local obj = setmetatable({ _row = row, _scroll = self.Scroll, _lbl = mkLabel(row, text, {
 		Size = UDim2.new(1, 0, 0, rowH), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true,
 		TextYAlignment = Enum.TextYAlignment.Center, TextColor3 = th.Colors.Muted, TextSize = dim("LabelSize"),
+		RichText = type(opts) == "table" and opts.RichText == true,
 	}) }, LabelM)
 	if Library._index then Library._index(text, row, self) end
 	return obj
@@ -2127,7 +2142,20 @@ function TabM:_group(scroll, name, opts)
 	return g
 end
 function TabM:AddLeftGroupbox(name, opts) return self:_group(self.Left, name, opts) end
-function TabM:AddRightGroupbox(name, opts) return self:_group(self.Right, name, opts) end
+function TabM:AddRightGroupbox(name, opts) return self:_group(self.Columns == 1 and self.Left or self.Right, name, opts) end
+-- Sutun sayisi: 1 = Left tam genislik, Right gizli, sonraki AddRightGroupbox Left'in altina eklenir (kart panosu gibi genis icerik).
+-- Kutulari eklemeden once cagrilmali; onceden Right'ta olan kutular Left'e tasinir (sira _n ile korunur). 2 = varsayilan.
+function TabM:SetColumns(n)
+	local one = n == 1
+	self.Columns = one and 1 or 2
+	self.Left.Size = one and UDim2.new(1, 0, 1, 0) or UDim2.new(0.5, -T().ColumnGap / 2, 1, 0)
+	self.Right.Visible = not one
+	if one then
+		for _, ch in ipairs(self.Right:GetChildren()) do
+			if ch:IsA("GuiObject") then ch.Parent = self.Left end
+		end
+	end
+end
 
 -- Ikon atlasi (assets/v2/icons.png, 26px hucre): ad -> {x, y, w, h}. Atlas Library._atlas'ta (getcustomasset id), yoksa nil.
 Library.Icons = {}
@@ -2373,6 +2401,17 @@ function WindowMT:_clampIn()
 		self._restPos = np
 		tween(frame, 0.15, { Position = np }) -- yumusak
 	end
+end
+
+-- Kayitli pencere boyutunu uygula (olceksiz px; ThemeManager Pref.w/h). Boyut hicbir eksende tasarim boyutunun
+-- (_baseSize) altina inmez: icerik/ray o boyuta gore yerlesik, daha dar pencerede tasardi. Kuculme UIScale ile olur.
+-- nil = varsayilan boyut. Eski kayitlarda (yalniz scale) bu hic cagrilmaz, pencere eskisi gibi tasarim boyutunda acilir.
+function WindowMT:_setSize(w, h)
+	local b = self._baseSize
+	if not b then return end
+	self.Frame.Size = UDim2.fromOffset(math.max(b.X, math.floor(tonumber(w) or b.X)), math.max(b.Y, math.floor(tonumber(h) or b.Y)))
+	if self.Rescale then self.Rescale() end
+	task.defer(function() if not Library._unloaded then self:_clampIn() end end)
 end
 
 function WindowMT:_header() -- baslik ortasi: secili sekmenin ikonu / adi / aciklamasi
@@ -2896,22 +2935,31 @@ function Library:CreateWindow(cfg)
 	if Library._search then Library._search(win, { header = header, pill = searchPill, compact = compact, hh = hh }) end
 
 	-- UIScale: ekrana sigdir (kompakt/telefon icin kritik; 800x360'ta ~1.0)
+	-- Pencere boyutu iki parcadir: olceksiz boyut (frame.Size, en az tasarim boyutu win._baseSize) x UIScale.
+	-- Otomatik sigdirma TASARIM boyutundan hesaplanir, pencerenin o anki boyutundan degil: kose tutamaciyla yalniz
+	-- yana genisletilen pencere yazilari kucultmesin (eskiden boyut hep tasarim boyutuydu, sonuc ayni).
+	local bw, bh = frame.Size.X.Offset, frame.Size.Y.Offset
+	win._baseSize = Vector2.new(bw, bh)
 	local function rescale()
 		if win.ClampLauncher then win.ClampLauncher() end
 		local cam = workspace.CurrentCamera
 		if not cam then return end
 		local vp = cam.ViewportSize
-		local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
-		if w <= 0 or h <= 0 then return end
+		if bw <= 0 or bh <= 0 then return end
 		-- etkin olcek = otomatik sigdirma x kullanici carpani; buyutme ust cubuk + kenar payi ile ekrana sigmayla sinirli
-		local auto = math.clamp(math.min(vp.X / w, vp.Y / h) * th.MobileScaleFactor, th.MobileMinScale, 1)
+		local m = th.ScreenMargin
+		local auto = math.clamp(math.min(vp.X / bw, vp.Y / bh) * th.MobileScaleFactor, th.MobileMinScale, 1)
 		local eff = auto * self.UserScale
 		win._autoScale = auto
 		if eff > auto then
-			local m = th.ScreenMargin
-			local fit = math.min((vp.X - m * 2) / w, (vp.Y - topInset() - m * 2) / h)
+			local fit = math.min((vp.X - m * 2) / bw, (vp.Y - topInset() - m * 2) / bh)
 			eff = math.max(auto, math.min(eff, fit))
 		end
+		-- ekran kuculduyse (veya kayitli genis boyut kucuk ekranda acildiysa) fazla genisligi/yuksekligi kirp, tasarim boyutunun altina inme
+		local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
+		local nw = math.max(bw, math.min(w, math.floor((vp.X - m * 2) / eff)))
+		local nh = math.max(bh, math.min(h, math.floor((vp.Y - topInset() - m * 2) / eff)))
+		if nw ~= w or nh ~= h then frame.Size = UDim2.fromOffset(nw, nh) end
 		win.BaseScale = eff
 		if win.Visible and not win._animating then
 			local old = scale.Scale
@@ -2924,8 +2972,9 @@ function Library:CreateWindow(cfg)
 	local cam = workspace.CurrentCamera
 	if cam then connect(cam:GetPropertyChangedSignal("ViewportSize"), rescale) end
 
-	-- Sag alt kose olcek tutamaci (Buang tarzi): surukleyince UIScale degisir, sol ust kose sabit kalir.
-	-- Birakinca Library._onUserScale(f) (ThemeManager Pref.scale kaydi) cagrilir.
+	-- Sag alt kose boyut tutamaci: sol ust kose sabit, sag alt kose fareyi/parmagi izler (en-boy serbest, 2026-12-18).
+	-- Hem UIScale hem olceksiz boyut degisir (ayrinti surukleme fonksiyonunda).
+	-- Birakinca Library._onUserScale(f, w, h) (ThemeManager Pref.scale + Pref.w/h kaydi) cagrilir.
 	do
 		local gs = compact and th.ScaleGripHitMobile or th.ScaleGripHit
 		local grip = create("TextButton", { Name = "ScaleGrip", Text = "", AutoButtonColor = false, BackgroundTransparency = 1, ZIndex = 20,
@@ -2945,7 +2994,7 @@ function Library:CreateWindow(cfg)
 		end
 		paint()
 		hover(grip, function() hot = true; paint() end, function() hot = false; paint() end)
-		local s0, sc0, tl0, user0
+		local s0, tl0, pw0, ph0
 		local function topLeft() -- Position/Size/Scale'den (AbsolutePosition olcek oturmadan bayat okunur)
 			local vp, sc, p, ap = gui.AbsoluteSize, scale.Scale, frame.Position, frame.AnchorPoint
 			local sz = Vector2.new(frame.Size.X.Offset * sc, frame.Size.Y.Offset * sc)
@@ -2954,17 +3003,25 @@ function Library:CreateWindow(cfg)
 		track(grip, function(input)
 			if win._animating or not win.Visible then return end
 			held = true; paint()
-			s0, sc0, tl0, user0 = input.Position, scale.Scale, topLeft(), self.UserScale
+			s0, tl0 = input.Position, topLeft()
+			pw0, ph0 = frame.Size.X.Offset * scale.Scale, frame.Size.Y.Offset * scale.Scale
 		end, function(input)
 			if not s0 then return end
-			local w, h = frame.Size.X.Offset * sc0, frame.Size.Y.Offset * sc0
+			-- Kose imleci izler, en-boy kilidi yok: hedef ekran boyutu (PW, PH) = baslangic + fare farki, sag/alt ekran kenarinda durur.
+			-- Olcek iki eksenin KUCUK oranindan gelir, uzun kalan eksen olceksiz boyuta (frame.Size) eklenir. Sonuc:
+			-- yalniz saga cekmek yalniz genisligi, yalniz asagi cekmek yalniz yuksekligi buyutur (yazi boyu ayni kalir);
+			-- capraz cekmek eskisi gibi her seyi buyutur. Tasarim boyutundan kucuge inince olcek kuculur (UIScaleMin'e kadar).
 			local d = input.Position - s0
-			local r = math.max(0.05, (w + h + d.X + d.Y) / (w + h)) -- kosegen yonundeki cekme orani
-			local auto = win._autoScale or sc0 / (user0 > 0 and user0 or 1) -- otomatik sigdirma carpani (rescale yazar)
-			self.UserScale = math.clamp(sc0 * r / auto, th.UIScaleMin, th.UIScaleMax)
+			local vp, m = gui.AbsoluteSize, th.ScreenMargin
+			local pw = math.max(1, math.min(pw0 + d.X, vp.X - m - tl0.X))
+			local ph = math.max(1, math.min(ph0 + d.Y, vp.Y - m - tl0.Y))
+			local auto = win._autoScale or 1 -- otomatik sigdirma carpani (rescale yazar)
+			local u = math.clamp(math.min(pw / bw, ph / bh) / auto, th.UIScaleMin, th.UIScaleMax)
+			self.UserScale = u
+			frame.Size = UDim2.fromOffset(math.max(bw, math.floor(pw / (auto * u))), math.max(bh, math.floor(ph / (auto * u))))
 			rescale()
 			if win.BaseScale < auto * self.UserScale - 1e-4 then self.UserScale = win.BaseScale / auto end -- ekrana sigma siniri: olu bolge birakma
-			local vp, sc, p, ap = gui.AbsoluteSize, scale.Scale, frame.Position, frame.AnchorPoint
+			local sc, p, ap = scale.Scale, frame.Position, frame.AnchorPoint
 			local sz = Vector2.new(frame.Size.X.Offset * sc, frame.Size.Y.Offset * sc)
 			frame.Position = UDim2.new(p.X.Scale, tl0.X + ap.X * sz.X - p.X.Scale * vp.X, p.Y.Scale, tl0.Y + ap.Y * sz.Y - p.Y.Scale * vp.Y)
 			win._restPos = frame.Position
@@ -2975,7 +3032,8 @@ function Library:CreateWindow(cfg)
 			local pct = math.floor(self.UserScale * 100 + 0.5)
 			self.UserScale = pct / 100
 			task.defer(function() if not self._unloaded then win:_clampIn() end end)
-			if type(self._onUserScale) == "function" then safe(self._onUserScale, pct / 100) end
+			-- 3. ve 4. arguman olceksiz pencere boyutu (ThemeManager Pref.w/h olarak kaydeder, acilista win:_setSize)
+			if type(self._onUserScale) == "function" then safe(self._onUserScale, pct / 100, frame.Size.X.Offset, frame.Size.Y.Offset) end
 		end)
 		win.ScaleGrip = grip
 	end
@@ -5143,6 +5201,399 @@ return function(Library, U)
 end
 
 end)()(Library, Library._u)
+;(function()
+-- CardBoard: kart panosu (G17, Iris kart-v04 INCELEME). Oyun bilgisi YOK: kartlar, baglar ve oneri disaridan gelir.
+-- API: GroupM:AddCardBoard(idx, { Cards, Links, LinkText, Action, Info, OnCard })
+--   Cards = { { name, image ("rbxassetid://.." | nil -> bas harf), meta = { "Lv 52", "Fire", "DPS" }, power (sayi|metin),
+--               status = { text, kind }, badges = { { text, kind } }, desc } }   (title/sub/value takma adlari da olur)
+--   kind = gain | link | ok | warn | error  ->  Accent | Accent2 | Ok | Warn | Error (bos = Muted)
+--   Links = { { a, b } } bitisik kartlar arasi Team-Up cizgisi (PC yatay; compact 2x2'de yatay/dikey); LinkText = tek satir ozet
+--   Action = { text, gain, target = kart no | kart tablosu } -> tiklayinca hedef kartin OpenLarge'i
+--   :SetCards(cards) :SetLinks(links, text) :SetAction(action|nil) :SetInfo(text) :OpenLarge(i|card) :CloseLarge()
+-- Renkler Theme tokenlarindan; SetAccent/_repaint ile yeniden boyanir. Font Theme'den (SetFont bozulmaz).
+return function(Library, U)
+	local T, create, corner, mkLabel, onClick, hover, tween = U.T, U.create, U.corner, U.mkLabel, U.onClick, U.hover, U.tween
+	local UIS = U.Services.UIS
+	local KIND = { gain = "Accent", link = "Accent2", ok = "Ok", warn = "Warn", error = "Error" }
+	local PC = { h = 232, gap = 10, cols = 4, py = 26 + 42 } -- py = portre merkezi (bag cizgisi y)
+	local MOB = { h = 64, gap = 8, cols = 2, py = 32 }
+	local CB = U.class()
+
+	local function tok(kind) return KIND[kind] or "Muted" end
+	local function regular(lbl) -- Regular agirlik (SetFont "regular" ozniteligini korur)
+		pcall(function() lbl.FontFace = Font.new(T().FontFace.Family, Enum.FontWeight.Regular) end)
+		lbl:SetAttribute("KFont", "regular")
+		return lbl
+	end
+	local function fmtPower(v)
+		if type(v) ~= "number" then return v ~= nil and tostring(v) or "" end
+		local s = tostring(math.floor(v + 0.5))
+		local neg = string.sub(s, 1, 1) == "-"
+		if neg then s = string.sub(s, 2) end
+		s = string.reverse((string.gsub(string.reverse(s), "(%d%d%d)", "%1,")))
+		if string.sub(s, 1, 1) == "," then s = string.sub(s, 2) end
+		return (neg and "-" or "") .. s
+	end
+	CB.Format = fmtPower
+	local function norm(c) -- takma adlar: title/sub/value
+		if type(c) ~= "table" then return nil end
+		local meta = c.meta
+		if type(meta) ~= "table" then meta = (c.sub ~= nil and c.sub ~= "") and { tostring(c.sub) } or {} end
+		local parts = {}
+		for _, m in ipairs(meta) do if m ~= nil and tostring(m) ~= "" then table.insert(parts, tostring(m)) end end
+		local st = c.status
+		if type(st) == "string" then st = { text = st } end
+		return { name = tostring(c.name or c.title or ""), image = c.image, meta = table.concat(parts, " \u{00B7} "),
+			power = c.power ~= nil and c.power or c.value, status = type(st) == "table" and st or nil,
+			badges = type(c.badges) == "table" and c.badges or {}, desc = c.desc, raw = c }
+	end
+
+	-- boyama kaydi: {inst, prop, token}; SetAccent -> Options[idx]._repaint
+	local function paint(list, inst, prop, token)
+		inst[prop] = T().Colors[token]
+		table.insert(list, { inst, prop, token })
+		return inst
+	end
+	function CB:_repaint()
+		local c = T().Colors
+		for _, l in ipairs({ self._paint, self._large and self._large.paint or {} }) do
+			for _, p in ipairs(l) do if p[1].Parent then p[1][p[2]] = c[p[3]] end end
+		end
+	end
+
+	local function portrait(list, parent, c, size, pos, anchor)
+		local th = T()
+		local box = create("Frame", { Size = UDim2.fromOffset(size, size), Position = pos, AnchorPoint = anchor or Vector2.zero,
+			BorderSizePixel = 0, Parent = parent })
+		paint(list, box, "BackgroundColor3", "Field")
+		corner(box, 4)
+		if type(c.image) == "string" and c.image ~= "" then
+			local img = create("ImageLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Fit,
+				Image = c.image, Parent = box })
+			pcall(function() img.ResampleMode = Enum.ResamplerMode.Pixelated end)
+		else
+			local l = mkLabel(box, string.upper(string.sub(c.name, 1, 1)), { Size = UDim2.fromScale(1, 1), Bold = true,
+				TextSize = math.floor(size * 0.4), TextXAlignment = Enum.TextXAlignment.Center })
+			paint(list, l, "TextColor3", "Muted")
+		end
+		return box
+	end
+
+	local function badge(list, parent, b, order)
+		local th = T()
+		local f = create("Frame", { Size = UDim2.fromOffset(0, 18), AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0,
+			LayoutOrder = order, Parent = parent })
+		paint(list, f, "BackgroundColor3", "Select")
+		corner(f, 4)
+		create("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7), Parent = f })
+		local l = mkLabel(f, tostring(b.text or b[1] or ""), { Size = UDim2.fromOffset(0, 18), AutomaticSize = Enum.AutomaticSize.X,
+			TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center })
+		paint(list, l, "TextColor3", tok(b.kind or b[2]))
+		return f
+	end
+
+	-- PC dikey kart: durum cizgisi + yazi, portre 84, ad, nitelik, guc, rozetler (en cok 3, fazlasi +N)
+	function CB:_cardPC(btn, c)
+		local L = self._paint
+		local bar = create("Frame", { Position = UDim2.fromOffset(9, 0), Size = UDim2.new(1, -18, 0, 2), BorderSizePixel = 0, Parent = btn })
+		local st = c.status
+		if st then
+			paint(L, bar, "BackgroundColor3", tok(st.kind))
+			local l = mkLabel(btn, tostring(st.text or ""), { Position = UDim2.fromOffset(4, 6), Size = UDim2.new(1, -8, 0, 14), TextSize = 11,
+				TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })
+			paint(L, l, "TextColor3", tok(st.kind))
+		else
+			bar.BackgroundTransparency = 1
+		end
+		portrait(L, btn, c, 84, UDim2.new(0.5, 0, 0, 26), Vector2.new(0.5, 0))
+		paint(L, mkLabel(btn, c.name, { Position = UDim2.fromOffset(6, 116), Size = UDim2.new(1, -12, 0, 16), TextSize = 13, Bold = true,
+			TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd }), "TextColor3", "Text")
+		if c.meta ~= "" then
+			paint(L, regular(mkLabel(btn, c.meta, { Position = UDim2.fromOffset(6, 134), Size = UDim2.new(1, -12, 0, 14), TextSize = 11,
+				TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })), "TextColor3", "Muted")
+		end
+		paint(L, mkLabel(btn, fmtPower(c.power), { Position = UDim2.fromOffset(6, 152), Size = UDim2.new(1, -12, 0, 22), TextSize = 18,
+			Bold = true, TextXAlignment = Enum.TextXAlignment.Center }), "TextColor3", "Text")
+		local n = #c.badges
+		if n > 0 then
+			local row = create("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(6, 182), Size = UDim2.new(1, -12, 0, 40),
+				ClipsDescendants = true, Parent = btn })
+			create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Wraps = true, Padding = UDim.new(0, 4),
+				HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder, Parent = row })
+			local shown = n > 3 and 2 or n
+			for i = 1, shown do badge(L, row, c.badges[i], i) end
+			if n > shown then badge(L, row, { text = "+" .. (n - shown) }, shown + 1) end
+		end
+	end
+
+	-- compact yatay kart: sol 3 px durum cubugu, portre 48, ad/nitelik/guc sagda, durum sag ustte; rozet yok (OpenLarge'da)
+	function CB:_cardMob(btn, c)
+		local L = self._paint
+		local st = c.status
+		local bar = create("Frame", { Position = UDim2.fromOffset(0, 8), Size = UDim2.new(0, 3, 1, -16), BorderSizePixel = 0, Parent = btn })
+		if st then paint(L, bar, "BackgroundColor3", tok(st.kind)) else bar.BackgroundTransparency = 1 end
+		portrait(L, btn, c, 48, UDim2.fromOffset(8, 8))
+		local sw = st and 76 or 0
+		if st then
+			paint(L, mkLabel(btn, tostring(st.text or ""), { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 6),
+				Size = UDim2.fromOffset(sw - 6, 14), TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right,
+				TextTruncate = Enum.TextTruncate.AtEnd }), "TextColor3", tok(st.kind))
+		end
+		paint(L, mkLabel(btn, c.name, { Position = UDim2.fromOffset(64, 5), Size = UDim2.new(1, -(64 + sw + 4), 0, 17), TextSize = 13, Bold = true,
+			TextTruncate = Enum.TextTruncate.AtEnd }), "TextColor3", "Text")
+		if c.meta ~= "" then
+			paint(L, regular(mkLabel(btn, c.meta, { Position = UDim2.fromOffset(64, 23), Size = UDim2.new(1, -72, 0, 16), TextSize = 12,
+				TextTruncate = Enum.TextTruncate.AtEnd })), "TextColor3", "Muted")
+		end
+		paint(L, mkLabel(btn, fmtPower(c.power), { Position = UDim2.fromOffset(64, 40), Size = UDim2.new(1, -72, 0, 18), TextSize = 14,
+			Bold = true }), "TextColor3", "Text")
+	end
+
+	function CB:_geo() return Library._compact and MOB or PC end
+
+	function CB:_build()
+		for _, cn in ipairs(self._bag) do pcall(function() cn:Disconnect() end) end
+		table.clear(self._bag)
+		table.clear(self._paint)
+		for _, ch in ipairs(self._grid:GetChildren()) do ch:Destroy() end
+		local g, th = self:_geo(), T()
+		local n = #self._cards
+		local rows = math.max(1, math.ceil(n / g.cols))
+		self._grid.Size = UDim2.new(1, 0, 0, n == 0 and 0 or rows * g.h + (rows - 1) * g.gap)
+		self._grid.Visible = n > 0
+		for i, c in ipairs(self._cards) do
+			local col, row = (i - 1) % g.cols, (i - 1) // g.cols
+			local btn = create("TextButton", { Name = "Card" .. i, Text = "", AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 1,
+				Size = UDim2.new(1 / g.cols, -g.gap * (g.cols - 1) / g.cols, 0, g.h),
+				Position = UDim2.new(col / g.cols, col * g.gap / g.cols, 0, row * (g.h + g.gap)), Parent = self._grid })
+			paint(self._paint, btn, "BackgroundColor3", "Card")
+			corner(btn, th.CornerCard)
+			paint(self._paint, U.stroke(btn), "Color", "Line2")
+			if Library._compact then self:_cardMob(btn, c) else self:_cardPC(btn, c) end
+			hover(btn, function() tween(btn, th.Anim.Hover, { BackgroundColor3 = th.Colors.Hover }) end,
+				function() tween(btn, th.Anim.Hover, { BackgroundColor3 = th.Colors.Card }) end, self._bag)
+			onClick(btn, function()
+				self:OpenLarge(i)
+				if type(self.OnCard) == "function" then pcall(self.OnCard, i, c.raw) end
+			end, self._bag)
+		end
+		self:_drawLinks()
+	end
+
+	-- bag cizgisi: 2 px Accent2, boy = aralik + 12 (iki kartin icine 6 px), ortada 10 px halka (2 px Accent2, ici Card)
+	function CB:_drawLinks()
+		for _, ch in ipairs(self._grid:GetChildren()) do if ch.Name == "Link" then ch:Destroy() end end
+		local g = self:_geo()
+		local n = #self._cards
+		for _, lk in ipairs(self._links) do
+			local a, b = tonumber(lk[1] or lk.a), tonumber(lk[2] or lk.b)
+			if a and b and a ~= b and a >= 1 and b >= 1 and a <= n and b <= n then
+				if a > b then a, b = b, a end
+				local ca, ra, cb, rb = (a - 1) % g.cols, (a - 1) // g.cols, (b - 1) % g.cols, (b - 1) // g.cols
+				local pos, size
+				if ra == rb and cb == ca + 1 then -- yatay: bosluk merkezi, portre hizasi
+					pos = UDim2.new(cb / g.cols, cb * g.gap / g.cols - g.gap / 2, 0, ra * (g.h + g.gap) + g.py)
+					size = Vector2.new(g.gap + 12, 2)
+				elseif ca == cb and rb == ra + 1 then -- dikey (compact 1-3): portre merkezi x
+					pos = UDim2.new(ca / g.cols, ca * g.gap / g.cols + 8 + 24, 0, rb * (g.h + g.gap) - g.gap / 2)
+					size = Vector2.new(2, g.gap + 12)
+				end
+				if pos then
+					local holder = create("Frame", { Name = "Link", BackgroundTransparency = 1, Position = pos, Size = UDim2.fromOffset(0, 0),
+						ZIndex = 3, Parent = self._grid })
+					paint(self._paint, create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size.X, size.Y),
+						BorderSizePixel = 0, ZIndex = 3, Parent = holder }), "BackgroundColor3", "Accent2")
+					local ring = create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(10, 10), BorderSizePixel = 0,
+						ZIndex = 4, Parent = holder })
+					paint(self._paint, ring, "BackgroundColor3", "Card")
+					corner(ring, 5)
+					local rs = create("UIStroke", { Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = ring })
+					paint(self._paint, rs, "Color", "Accent2")
+				end
+			end
+		end
+	end
+
+	function CB:SetCards(list)
+		self._cards = {}
+		for _, c in ipairs(type(list) == "table" and list or {}) do
+			local nc = norm(c)
+			if nc then table.insert(self._cards, nc) end
+		end
+		self:_build()
+	end
+	function CB:SetLinks(links, text)
+		self._links = type(links) == "table" and links or {}
+		self:_drawLinks()
+		if text ~= nil then
+			self._linkRow.Text = tostring(text)
+			self._linkRow.Visible = tostring(text) ~= ""
+		end
+	end
+	function CB:SetAction(a)
+		self._action = type(a) == "table" and a or nil
+		local on = self._action ~= nil and tostring(self._action.text or "") ~= ""
+		self._act.Visible = on
+		if on then
+			self._actText.Text = tostring(self._action.text)
+			self._actGain.Text = tostring(self._action.gain or "")
+		end
+	end
+	function CB:SetInfo(text)
+		if self._info then self._info.Text = tostring(text or "") end
+	end
+
+	-- ---- OpenLarge: ortada 390x338 (ekran - 24 ile sinirli), perde Bg %80, Esc / perde / kapat dugmesi kapatir ----
+	function CB:CloseLarge()
+		local L = self._large
+		if not L then return end
+		self._large = nil
+		for _, cn in ipairs(L.conns) do pcall(function() cn:Disconnect() end) end
+		pcall(function() L.gui:Destroy() end)
+	end
+	function CB:OpenLarge(which)
+		self:CloseLarge()
+		local c = type(which) == "table" and (which.meta ~= nil and type(which.meta) == "string" and which or norm(which)) or self._cards[which]
+		if type(c) ~= "table" or Library._unloaded then return end
+		local th = T()
+		local compact = Library._compact
+		local vs = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+		local W, H = math.min(390, vs.X - 24), math.min(338, vs.Y - 24)
+		local gui = create("ScreenGui", { Name = "KaiCardLarge", ResetOnSpawn = false, IgnoreGuiInset = true,
+			ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = th.DisplayOrder + 2 })
+		if U.mountGui then U.mountGui(gui) end
+		if not gui.Parent then gui.Parent = Library.ScreenGui and Library.ScreenGui.Parent or nil end
+		local L = { gui = gui, conns = {}, paint = {} }
+		self._large = L
+		local P = L.paint
+		local scrim = create("TextButton", { Name = "Scrim", Text = "", AutoButtonColor = false, Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 0.2, BorderSizePixel = 0, Parent = gui })
+		paint(P, scrim, "BackgroundColor3", "Bg")
+		table.insert(L.conns, scrim.Activated:Connect(function() self:CloseLarge() end))
+		local win = create("TextButton", { Name = "Card", Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H), BorderSizePixel = 0, Parent = gui })
+		paint(P, win, "BackgroundColor3", "Card")
+		corner(win, 9)
+		paint(P, U.stroke(win), "Color", "Line2")
+		if not th.ReduceMotion then
+			win.Size = UDim2.fromOffset(W * 0.96, H * 0.96)
+			tween(win, th.Anim.Pop, { Size = UDim2.fromOffset(W, H) })
+		end
+		-- kapat: sag ustten 8 iceride, PC 36 / mobil 44, kaydirmanin disinda
+		local cs = compact and 44 or 36
+		local close = create("TextButton", { Name = "Close", Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -8, 0, 8), Size = UDim2.fromOffset(cs, cs), BorderSizePixel = 0, ZIndex = 5, Parent = win })
+		paint(P, close, "BackgroundColor3", "Field")
+		corner(close, 6)
+		for _, r in ipairs({ 45, -45 }) do
+			paint(P, create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(2, 14),
+				Rotation = r, BorderSizePixel = 0, ZIndex = 6, Parent = close }), "BackgroundColor3", "Text")
+		end
+		table.insert(L.conns, close.Activated:Connect(function() self:CloseLarge() end))
+		table.insert(L.conns, UIS.InputBegan:Connect(function(input)
+			if input.KeyCode == Enum.KeyCode.Escape then self:CloseLarge() end
+		end))
+		local pad = 20
+		local ps = W < 340 and 96 or 124
+		portrait(P, win, c, ps, UDim2.fromOffset(pad, pad))
+		local tx = pad + ps + 14
+		paint(P, mkLabel(win, c.name, { Position = UDim2.fromOffset(tx, pad - 2), Size = UDim2.new(1, -(tx + cs + 10), 0, 28), TextSize = 23,
+			Bold = true, TextTruncate = Enum.TextTruncate.AtEnd }), "TextColor3", "Text")
+		local y = pad + 28
+		if c.status then
+			paint(P, mkLabel(win, tostring(c.status.text or ""), { Position = UDim2.fromOffset(tx, y), Size = UDim2.new(1, -(tx + pad), 0, 16),
+				TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd }), "TextColor3", tok(c.status.kind))
+			y += 18
+		end
+		if c.meta ~= "" then
+			paint(P, regular(mkLabel(win, c.meta, { Position = UDim2.fromOffset(tx, y), Size = UDim2.new(1, -(tx + pad), 0, 34), TextSize = 13,
+				TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })), "TextColor3", "Muted")
+		end
+		paint(P, mkLabel(win, fmtPower(c.power), { Position = UDim2.fromOffset(tx, pad + ps - 28), Size = UDim2.new(1, -(tx + pad), 0, 28),
+			TextSize = 24, Bold = true }), "TextColor3", "Text")
+		local top = pad + ps + 12
+		local body = create("ScrollingFrame", { Position = UDim2.fromOffset(pad, top), Size = UDim2.new(1, -pad * 2, 1, -(top + pad)),
+			BackgroundTransparency = 1, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollBarThickness = th.ScrollBar, ScrollingDirection = Enum.ScrollingDirection.Y, Parent = win })
+		paint(P, body, "ScrollBarImageColor3", "Dim")
+		create("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = body })
+		create("UIPadding", { PaddingRight = UDim.new(0, th.ScrollBar + 2), Parent = body })
+		if #c.badges > 0 then
+			local row = create("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+				LayoutOrder = 1, Parent = body })
+			create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Wraps = true, Padding = UDim.new(0, 4),
+				SortOrder = Enum.SortOrder.LayoutOrder, Parent = row })
+			for i, b in ipairs(c.badges) do badge(P, row, b, i) end
+		end
+		paint(P, create("Frame", { Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = 2, Parent = body }), "BackgroundColor3", "Line")
+		if type(c.desc) == "string" and c.desc ~= "" then
+			paint(P, regular(mkLabel(body, c.desc, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextSize = th.DescSize + 3,
+				LineHeight = th.DescLine, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 3 })), "TextColor3", "Muted")
+		end
+		return L
+	end
+
+	function U.GroupM:AddCardBoard(idx, info)
+		info = type(info) == "table" and info or {}
+		local th = T()
+		local row = self:_row(0, { AutomaticSize = Enum.AutomaticSize.Y })
+		local list = create("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = row })
+		create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+		create("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2), Parent = list })
+		local obj = setmetatable({ Type = "CardBoard", _row = row, _paint = {}, _bag = {}, _cards = {}, _links = {}, OnCard = info.OnCard },
+			CB)
+		obj._grid = create("Frame", { Name = "Cards", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), LayoutOrder = 1, Parent = list })
+		obj._linkRow = mkLabel(list, "", { Name = "LinkText", Size = UDim2.new(1, 0, 0, 18), TextSize = th.SmallSize,
+			TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = 2, Visible = false })
+		local act = create("TextButton", { Name = "Action", Text = "", AutoButtonColor = false, Size = UDim2.new(1, 0, 0, 38), BorderSizePixel = 0,
+			LayoutOrder = 3, Visible = false, Parent = list })
+		corner(act, 6)
+		local ast = U.stroke(act)
+		ast.Transparency = 0.66
+		obj._act = act
+		obj._actText = mkLabel(act, "", { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -124, 1, 0), TextSize = 13,
+			TextTruncate = Enum.TextTruncate.AtEnd })
+		obj._actGain = mkLabel(act, "", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0, 104, 1, 0),
+			TextSize = 14, Bold = true, TextXAlignment = Enum.TextXAlignment.Right })
+		hover(act, function() tween(act, th.Anim.Hover, { BackgroundColor3 = th.Colors.Hover }) end,
+			function() tween(act, th.Anim.Hover, { BackgroundColor3 = th.Colors.Select }) end)
+		onClick(act, function()
+			local a = obj._action
+			if not a then return end
+			if a.target ~= nil then obj:OpenLarge(a.target) end
+			if type(info.OnAction) == "function" then pcall(info.OnAction, a) end
+		end)
+		local cap = self.Container:FindFirstChild("Caption")
+		if cap then
+			obj._info = mkLabel(cap, "", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0.5, 0, 1, 0),
+				TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, TextTruncate = Enum.TextTruncate.AtEnd })
+		end
+		-- kalici parcalar (kartlar disinda): ayri liste, _build temizlemez
+		obj._static = {}
+		paint(obj._static, obj._linkRow, "TextColor3", "Muted")
+		paint(obj._static, act, "BackgroundColor3", "Select")
+		paint(obj._static, ast, "Color", "Accent")
+		paint(obj._static, obj._actText, "TextColor3", "Text")
+		paint(obj._static, obj._actGain, "TextColor3", "Accent")
+		if obj._info then paint(obj._static, obj._info, "TextColor3", "Muted") end
+		local base = CB._repaint
+		obj._repaint = function(o)
+			local c = T().Colors
+			for _, p in ipairs(o._static) do if p[1].Parent then p[1][p[2]] = c[p[3]] end end
+			base(o)
+		end
+		Library:OnUnload(function() obj:CloseLarge() end)
+		if info.Cards then obj:SetCards(info.Cards) end
+		obj:SetLinks(info.Links or {}, info.LinkText or "")
+		obj:SetAction(info.Action)
+		if info.Info then obj:SetInfo(info.Info) end
+		if idx then self.Library.Options[idx] = obj end
+		return obj
+	end
+	Library.CardBoard = CB
+end
+
+end)()(Library, Library._u)
 local installManagers = (function()
 -- KaiUI Managers: SaveManager + ThemeManager (Linoria addon imzalari). Oyundan bagimsiz.
 -- Yalniz KaiUI kamu API'sine dayanir (Toggles/Options, AddInput/AddDropdown/AddButton/AddLabel, SetAccent, SetFont).
@@ -5411,7 +5862,7 @@ return function(Library)
 		Folder = "KaiHub",
 		Library = nil,
 		Accents = { "Sakura", "Turquoise", "Gold", "Purple", "Emerald", "Crimson" }, -- Library:SetAccent adlari; ilki varsayilan
-		Pref = { accent = "Sakura", color = nil, font = nil, scale = nil, statsX = nil, statsY = nil, statsShow = nil, statsOp = nil },
+		Pref = { accent = "Sakura", color = nil, font = nil, scale = nil, w = nil, h = nil, statsX = nil, statsY = nil, statsShow = nil, statsOp = nil },
 	}
 
 	function ThemeManager:SetLibrary(lib) self.Library = lib end
@@ -5434,6 +5885,8 @@ return function(Library)
 			local a = type(d.accent) == "string" and (legacy[d.accent] or d.accent)
 			if a and (a == "Custom" or table.find(self.Accents, a)) then self.Pref.accent = a end
 			if type(d.scale) == "number" and d.scale >= 70 and d.scale <= 130 then self.Pref.scale = d.scale end
+			-- serbest pencere boyutu (olceksiz px); yoksa eski kayit, varsayilan boyut. Ust sinir: bozuk/elle yazilmis deger
+			if type(d.w) == "number" and type(d.h) == "number" and d.w > 0 and d.h > 0 and d.w <= 4000 and d.h <= 4000 then self.Pref.w, self.Pref.h = d.w, d.h end
 			if type(d.color) == "string" and string.match(d.color, "^%x%x%x%x%x%x$") then self.Pref.color = d.color end
 			if type(d.font) == "string" and table.find(Library:GetFontNames(), d.font) then self.Pref.font = d.font end -- kaldirilmis font: Gotham
 			-- Stats mini penceresi (R8): konum, goster, saydamlik
@@ -5447,7 +5900,7 @@ return function(Library)
 		if not hasFiles() then return end
 		pcall(function()
 			ensurePath(self.Folder)
-			writefile(self:_file(), HttpService:JSONEncode({ accent = self.Pref.accent, color = self.Pref.color, font = self.Pref.font, scale = self.Pref.scale,
+			writefile(self:_file(), HttpService:JSONEncode({ accent = self.Pref.accent, color = self.Pref.color, font = self.Pref.font, scale = self.Pref.scale, w = self.Pref.w, h = self.Pref.h,
 				statsX = self.Pref.statsX, statsY = self.Pref.statsY, statsShow = self.Pref.statsShow, statsOp = self.Pref.statsOp }))
 		end)
 	end
@@ -5460,6 +5913,8 @@ return function(Library)
 			pcall(Library.SetAccent, Library, self.Pref.accent)
 		end
 		if self.Pref.scale and type(Library.SetUIScale) == "function" then pcall(Library.SetUIScale, Library, self.Pref.scale / 100) end
+		local win = Library.Window -- kayitli serbest pencere boyutu (yoksa dokunma: eski kayit = varsayilan boyut)
+		if type(self.Pref.w) == "number" and type(self.Pref.h) == "number" and win and type(win._setSize) == "function" then pcall(win._setSize, win, self.Pref.w, self.Pref.h) end
 		if self.Pref.font and type(Library.SetFont) == "function" then pcall(Library.SetFont, Library, self.Pref.font) end
 	end
 
@@ -5520,16 +5975,20 @@ return function(Library)
 			task.delay(0.5, function() if my == saveTok then self:SavePreference() end end)
 		end)
 
-		-- UI olcegi pencerenin sag alt kose tutamaciyla degisir (KaiUI.luau ScaleGrip); birakinca buraya kaydedilir
-		Library._onUserScale = function(f)
+		-- UI olcegi + pencere boyutu sag alt kose tutamaciyla degisir (KaiUI.luau ScaleGrip); birakinca buraya kaydedilir.
+		-- w/h olceksiz px (tasarim boyutuna esitse nil = varsayilan); eski kayitta w/h yok, pencere varsayilan boyutta acilir.
+		Library._onUserScale = function(f, w, h)
 			local v = math.clamp(math.floor(f * 100 + 0.5), 70, 130)
-			if v == self.Pref.scale then return end
-			self.Pref.scale = v
+			local b = Library.Window and Library.Window._baseSize
+			if b and w == b.X and h == b.Y then w, h = nil, nil end
+			if v == self.Pref.scale and w == self.Pref.w and h == self.Pref.h then return end
+			self.Pref.scale, self.Pref.w, self.Pref.h = v, w, h
 			self:SavePreference()
 		end
 		box:AddButton({ Text = "Reset scale (100%)", Func = function()
 			Library:SetUIScale(1)
-			self.Pref.scale = 100
+			if Library.Window and Library.Window._setSize then Library.Window:_setSize(nil, nil) end
+			self.Pref.scale, self.Pref.w, self.Pref.h = 100, nil, nil
 			self:SavePreference()
 		end })
 
