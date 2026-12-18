@@ -3143,26 +3143,18 @@ end
 
 end)()(Library, Library._u)
 ;(function()
--- HeaderArt: header B katmani (TASARIM 13). Neon wordmark + wallwash lekesi, isik halesi, seigaiha, yapraklar, kose cicegi.
+-- HeaderArt: baslik logo yuvasi. Tek satir neon "KaiHub" (banner v2): neon-glow (alt) + neon-tube (ust), 1008x280 RGBA, birebir hizali; bg/sus yok.
 -- Cekirdek CreateWindow `Library._headerArt(ctx)` cagirir; ctx = { header, row, logo, compact, brand, game, cfg, hh, logoW }.
--- Asset yoksa kod yedekleri: wordmark -> Merriweather metin + UIStroke, wash -> yuvarlak Frame+UIGradient, hale -> Frame+UIGradient, firca -> 2px Frame,
--- seigaiha/yaprak/cicek -> atlanir. Animasyon: yalniz sonsuz tween (Library.Fx), kare basi dongu yok.
+-- Titreme: cogu zaman sabit yanik, 3-8 sn'de bir 1-3 hizli sonme (< 0.4 sn). Kare basi dongu yok: task.delay zinciri, Library.Fx kaydi
+-- (pencere gizli / Reduce motion / Unload -> durur, sabit yanik). Asset yoksa yedek: pembe metin + UIStroke.
 return function(Library, U)
-	local create, bind, corner, mkLabel, esc = U.create, U.bind, U.corner, U.mkLabel, U.esc
-	local TS = U.Services.Tween
-	local WORD_FILE, WASH_FILE = "logo-kaisel.png", "wallwash.png" -- asset adlari tek yerde
+	local create, bind, mkLabel, esc = U.create, U.bind, U.mkLabel, U.esc
+	local GLOW_FILE, TUBE_FILE, OFF_FILE = "neon-glow.png", "neon-tube.png", "neon-off.png" -- asset adlari tek yerde
 	local WORD_FONT = Enum.Font.Merriweather -- yedek serif
-	local PULSE = TweenInfo.new(1.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
-
-	-- nabiz: prop a <-> b (Fx durdurunca orta deger)
-	local function pulse(inst, prop, a, b)
-		local tw = TS:Create(inst, PULSE, { [prop] = b })
-		Library.Fx:add(tw, function() inst[prop] = (a + b) / 2 end, function() inst[prop] = a end)
-	end
 
 	function Library._headerArt(ctx)
 		local th = U.T()
-		local header, row, logo, compact = ctx.header, ctx.row, ctx.logo, ctx.compact
+		local logo, compact = ctx.logo, ctx.compact
 		local brand, game_, hh, logoW = ctx.brand, ctx.game, ctx.hh, ctx.logoW
 		local cfg = ctx.cfg or {}
 		local assets = type(cfg.Assets) == "table" and cfg.Assets or {}
@@ -3170,102 +3162,60 @@ return function(Library, U)
 		local function img(name)
 			return U.loadAsset(folder .. "/" .. name, type(assets.Url) == "string" and (assets.Url .. name) or nil)
 		end
-		local wordId, haloId, brushId = img(WORD_FILE), img("halo.png"), img("brush.png")
-		local seiId, petalId, flowerId = nil, nil, nil
-		if not compact then seiId, petalId, flowerId = img("seigaiha.png"), img("petal.png"), img("flower.png") end
+		local glowId, tubeId = img(GLOW_FILE), img(TUBE_FILE)
+		local offId = (glowId and tubeId) and img(OFF_FILE) or nil
 
-		-- doku katmani: header'in icinde (ClipsDescendants), Row'un altinda; arama hapi sonradan eklendigi icin ustte kalir
-		local art = create("Frame", { Name = "Art", BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true,
-			Size = UDim2.fromScale(1, 1), ZIndex = 1, Parent = header })
-		row.ZIndex = 2
+		-- wordmark kutusu (oran 3.6, ScaleType Fit). PC: 196x54 (yazi ~140 px), compact: 110x31.
+		local mw, mh = compact and 110 or 196, compact and 31 or 54
+		local mx, my = compact and 1 or 2, compact and (hh - 31) / 2 or 2
 
-		-- logo merkezi (header koordinati): hale ve parilti buna oturur
-		local cy = compact and hh / 2 or 40
-		local cxLogo = compact and logoW / 2 or 108
-
-		if seiId then -- seigaiha zemin: Accent %4, Tile 44x22
-			local s = create("ImageLabel", { Name = "Seigaiha", BackgroundTransparency = 1, Image = seiId, ScaleType = Enum.ScaleType.Tile,
-				TileSize = UDim2.fromOffset(44, 22), ImageTransparency = 0.96, Size = UDim2.fromScale(1, 1), ZIndex = 1, Parent = art })
-			bind(s, "ImageColor3", "Accent")
-		end
-
-		if not compact then -- hale: logonun arkasi, en altta (ZIndex Art icinde 2; seigaiha 1)
-			local hs = UDim2.fromOffset(330, 170)
-			local halo
-			if haloId then
-				halo = create("ImageLabel", { Name = "Halo", BackgroundTransparency = 1, Image = haloId, ImageTransparency = 0.7,
-					AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(cxLogo, cy), Size = hs, ZIndex = 2, Parent = art })
-				bind(halo, "ImageColor3", "Accent")
-				pulse(halo, "ImageTransparency", 0.7, 0.86)
-			else
-				halo = create("Frame", { Name = "Halo", BorderSizePixel = 0, BackgroundTransparency = 0.8,
-					AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(cxLogo, cy), Size = hs, ZIndex = 2, Parent = art })
-				bind(halo, "BackgroundColor3", "Accent")
-				corner(halo, 85)
-				create("UIGradient", { Parent = halo, Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) })
-				pulse(halo, "BackgroundTransparency", 0.78, 0.9)
+		if glowId and tubeId then
+			local function layer(name, id, z)
+				return create("ImageLabel", { Name = name, BackgroundTransparency = 1, Image = id, ScaleType = Enum.ScaleType.Fit,
+					Position = UDim2.fromOffset(mx, my), Size = UDim2.fromOffset(mw, mh), ZIndex = z, Parent = logo })
 			end
-		end
+			local glow = layer("NeonGlow", glowId, 2)
+			local off = offId and layer("NeonOff", offId, 3) or nil
+			local tube = layer("Wordmark", tubeId, 4)
+			if off then off.ImageTransparency = 1 end
 
-		-- kose cicegi: cok soluk (%93 saydam)
-		if flowerId then
-			local f = create("ImageLabel", { Name = "Flower", BackgroundTransparency = 1, Image = flowerId, ImageTransparency = 0.93,
-				AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 14, 0, -34), Size = UDim2.fromOffset(130, 130), Rotation = 14,
-				ZIndex = 3, Parent = art })
-			bind(f, "ImageColor3", "Accent")
-		end
-
-		-- yapraklar: 4 adet, 7 sn, rastgele gecikme. Sarmal Frame duser, ic ImageLabel salinir/doner, solarak biter.
-		if petalId then
-			local xs = { 0.14, 0.38, 0.62, 0.86 }
-			for i, x in ipairs(xs) do
-				local sz = 9 + (i % 3) * 2
-				local wrap = create("Frame", { Name = "Leaf" .. i, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5),
-					Position = UDim2.new(x, 0, 0, -14), Size = UDim2.fromOffset(sz, sz), ZIndex = 4, Parent = art })
-				local p = create("ImageLabel", { BackgroundTransparency = 1, Image = petalId, ImageTransparency = 0.4,
-					AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, -9, 0.5, 0), Size = UDim2.fromScale(1, 1), Rotation = -30, Parent = wrap })
-				bind(p, "ImageColor3", "Accent")
-				local delay = math.random() * 5
-				local fall = TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, delay)
-				local y0 = UDim2.new(x, 0, 0, -14)
-				local y1 = UDim2.new(x + 0.05, 0, 1, 14)
-				Library.Fx:add(TS:Create(wrap, fall, { Position = y1 }),
-					function() wrap.Position = UDim2.new(x, 0, 0.5, 0) end, function() wrap.Position = y0 end)
-				Library.Fx:add(TS:Create(p, TweenInfo.new(7, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false, delay), { ImageTransparency = 1 }),
-					function() p.ImageTransparency = 0.8 end, function() p.ImageTransparency = 0.4 end)
-				Library.Fx:add(TS:Create(p, TweenInfo.new(1.8 + i * 0.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, 0),
-					{ Position = UDim2.new(0.5, 9, 0.5, 0), Rotation = 30 }),
-					function() p.Position = UDim2.new(0.5, 0, 0.5, 0); p.Rotation = 0 end,
-					function() p.Position = UDim2.new(0.5, -9, 0.5, 0); p.Rotation = -30 end)
+			-- lit: 1 tam yanik, 0 sonuk (aradaki deger yari sonme)
+			local function setLit(lit)
+				glow.ImageTransparency = 0.85 * (1 - lit)
+				if off then
+					tube.ImageTransparency = 1 - lit
+					off.ImageTransparency = lit
+				else
+					tube.ImageTransparency = 0.6 * (1 - lit)
+				end
 			end
-		end
 
-		-- wordmark (neon) + arkasinda wallwash lekesi (D3). Logo PNG kendi egimli + glow gomulu (1008x280, oran 3.6): Rotation 0, ScaleType Fit.
-		local mw, mh = compact and 110 or 176, compact and 31 or 49
-		local mx, my = compact and 6 or 18, compact and (hh - 31) / 2 or 5.5
-		local mcx, mcy = mx + mw / 2, my + mh / 2
-		local ww, wh = mw * 1.8, mw * 1.8 / 2
-		local wcy = mcy + wh * 0.08
-		local washId = img(WASH_FILE)
-		if washId then
-			local w = create("ImageLabel", { Name = "Wash", BackgroundTransparency = 1, Image = washId, ImageTransparency = 0.7,
-				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(mcx, wcy), Size = UDim2.fromOffset(ww, wh), ZIndex = 1, Parent = logo })
-			bind(w, "ImageColor3", "Accent")
-			pulse(w, "ImageTransparency", 0.74, 0.62)
-		else -- yedek: UIGradient'li yuvarlak leke
-			local w = create("Frame", { Name = "Wash", BorderSizePixel = 0, BackgroundTransparency = 0.5,
-				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(mcx, wcy), Size = UDim2.fromOffset(ww, wh), ZIndex = 1, Parent = logo })
-			bind(w, "BackgroundColor3", "Accent")
-			corner(w, 999)
-			create("UIGradient", { Parent = w, Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) })
-			pulse(w, "BackgroundTransparency", 0.56, 0.44)
-		end
-		if wordId then
-			create("ImageLabel", { Name = "Wordmark", BackgroundTransparency = 1, Image = wordId, ScaleType = Enum.ScaleType.Fit, Rotation = 0,
-				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(mcx, mcy), Size = UDim2.fromOffset(mw, mh), ZIndex = 3, Parent = logo }) -- UIStroke ImageLabel'de dikdortgen cizer: konmaz
-		else -- yedek: serif metin + ince UIStroke
+			-- Fx'e tween gibi kaydedilen titreme: Play zinciri baslatir, Cancel nesil artirip bekleyen adimlari oldurur
+			local gen = 0
+			local function schedule(g)
+				task.delay(3 + math.random() * 5, function()
+					if g ~= gen then return end
+					local t = 0
+					for i = 1, math.random(1, 3) do
+						local lit = (i == 1) and 0 or math.random() * 0.5 -- ilk sonme tam, sonrakiler yarim
+						task.delay(t, function() if g == gen then setLit(lit) end end)
+						t += 0.03 + math.random() * 0.03
+						task.delay(t, function() if g == gen then setLit(1) end end)
+						t += 0.03 + math.random() * 0.03
+					end -- en fazla 3 x 0.12 = 0.36 sn
+					task.delay(t, function()
+						if g ~= gen then return end
+						setLit(1)
+						schedule(g)
+					end)
+				end)
+			end
+			local flicker = {
+				Play = function() gen += 1; setLit(1); schedule(gen) end,
+				Cancel = function() gen += 1; setLit(1) end,
+			}
+			Library.Fx:add(flicker, function() setLit(1) end)
+		else -- yedek: pembe serif metin + ince UIStroke, sussuz
 			local lsz = compact and 22 or 36
 			local lh = lsz + 8
 			local pre, post = brand, ""
@@ -3274,37 +3224,17 @@ return function(Library, U)
 				Name = "Wordmark", BackgroundTransparency = 1, Font = WORD_FONT, TextSize = lsz, TextColor3 = th.Colors.Text, RichText = true,
 				TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 3,
 				Text = string.format('<font color="#FFD0E3">%s</font><font color="#FFFFFF">%s</font>', esc(pre), esc(post)),
-				Position = UDim2.fromOffset(10, compact and (hh - lh) / 2 or 6), Size = UDim2.fromOffset(logoW - 10, lh), Rotation = -4, Parent = logo,
+				Position = UDim2.fromOffset(10, compact and (hh - lh) / 2 or 6), Size = UDim2.fromOffset(logoW - 10, lh), Parent = logo,
 			})
 			main:SetAttribute("KFont", "mono") -- SetFont yeniden boyamasin: serif yedek sabit kalir
 			local ms = create("UIStroke", { Thickness = 1.2, Transparency = 0.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual, Parent = main })
 			bind(ms, "Color", "Accent")
 		end
 
-		if compact then return end
-
-		-- firca cizgisi (parlayan) + oyun adi + katakana
-		local brush
-		if brushId then
-			brush = create("ImageLabel", { Name = "Brush", BackgroundTransparency = 1, Image = brushId, ImageTransparency = 0.15, Rotation = -3,
-				Position = UDim2.fromOffset(14, 55), Size = UDim2.fromOffset(150, 9), ZIndex = 4, Parent = logo })
-			bind(brush, "ImageColor3", "Accent")
-			pulse(brush, "ImageTransparency", 0.3, 0.05)
-		else
-			brush = create("Frame", { Name = "Brush", BorderSizePixel = 0, BackgroundTransparency = 0.2,
-				Position = UDim2.fromOffset(14, 56), Size = UDim2.fromOffset(150, 2), ZIndex = 4, Parent = logo })
-			corner(brush, 1)
-			bind(brush, "BackgroundColor3", "Accent")
-		end
-		local kx = 14
-		if game_ then
-			mkLabel(logo, game_, { Name = "Game", Position = UDim2.fromOffset(14, 65), Size = UDim2.fromOffset(104, 14), TextSize = 10,
-				TextColor3 = th.Colors.Dim, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4 })
-			kx = 124
-		end
-		local kata = mkLabel(logo, "\227\130\171\227\130\164\227\131\143\227\131\150", { Name = "Kana", Position = UDim2.fromOffset(kx, 67), Size = UDim2.fromOffset(72, 12),
-			TextSize = 9, TextTransparency = 0.35, ZIndex = 4 }) -- カイハブ
-		bind(kata, "TextColor3", "Accent")
+		if compact or not game_ then return end
+		-- oyun adi (yazinin sol kenarina hizali)
+		mkLabel(logo, game_, { Name = "Game", Position = UDim2.fromOffset(30, 58), Size = UDim2.fromOffset(logoW - 40, 14), TextSize = 11,
+			TextColor3 = th.Colors.Dim, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4 })
 	end
 end
 
