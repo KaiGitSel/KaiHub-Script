@@ -737,7 +737,8 @@ function Library:_showTip(text, pos, touch)
 	self._tipTok = (self._tipTok or 0) + 1
 	local my = self._tipTok
 	lbl.Text = tostring(text)
-	lbl.Size = UDim2.fromOffset(th.TooltipMaxWidth - th.TooltipPad * 2, 10)
+	-- olcum yuksekligi metnin tamamini alacak kadar buyuk: TextWrapped TextBounds etiket yuksekligine sigan satirlarla sinirli (H-101)
+	lbl.Size = UDim2.fromOffset(th.TooltipMaxWidth - th.TooltipPad * 2, 2000)
 	tip.Visible = false
 	Services.Run.Heartbeat:Wait() -- TextBounds bir kare sonra guvenilir
 	if my ~= self._tipTok or self._unloaded or not tip.Parent then return end
